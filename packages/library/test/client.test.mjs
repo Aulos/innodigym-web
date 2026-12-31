@@ -132,10 +132,10 @@ test("setWeight builds exact wire frame and enforces safety guards", async () =>
   assert.equal(client.isLoaded, true);
   await assert.rejects(() => client.setWeight(8, "standard"), /LOADED/);
 
-  // Unload clears loaded and allows setWeight again:
+  // Unload is sent; load state updates from the next telemetry reply, then setWeight is allowed again:
   await client.unload();
-  assert.equal(client.isLoaded, false);
   await client.pollTelemetry();
+  assert.equal(client.isLoaded, false);
   await client.setWeight(8, "eccentric");
   assert.equal(fake.modeByte, 0x08);
   assert.equal(fake.setTenths, 80);
@@ -186,6 +186,35 @@ test("button events 0C 09 flip isLoaded and dropped replies trigger retry", asyn
   fake.pushButton(2);
   assert.equal(client.isLoaded, false);
   assert.equal(buttonEvents, 2);
+});
+
+test("right state byte loads machine and button push hint survives stale in-flight poll", async () => {
+  const fake = new FakeP1Transport();
+  const client = new InnodigymClient(fake, { writeMinIntervalMs: 0 });
+  await client.connect();
+
+  const pl = fake.telemetryPayload();
+  pl[2] = 0x02; // left unloaded
+  pl[3] = 0x04; // right loaded
+  fake.emit(pl);
+  assert.equal(client.lastTelemetry.rightStateRaw, 0x04);
+  assert.equal(client.isLoaded, true);
+
+  // Handle-button LOAD push followed by a slightly stale telemetry frame (both unloaded):
+  fake.pushButton(3);
+  assert.equal(client.isLoaded, true);
+  const stale = fake.telemetryPayload();
+  stale[2] = stale[3] = 0x02;
+  fake.emit(stale);
+  assert.equal(client.isLoaded, true, "button hint must win within 1.5s grace window");
+
+  // Fresh telemetry confirming loaded clears the hint:
+  const freshLoaded = fake.telemetryPayload();
+  freshLoaded[3] = 0x04;
+  fake.emit(freshLoaded);
+  assert.equal(client.isLoaded, true);
+  fake.emit(stale);
+  assert.equal(client.isLoaded, false);
 });
 
 test("volume get/set with 0–10 bounds and transport disconnect rejects pending", async () => {

@@ -208,6 +208,9 @@ export function initBuilder(deps: BuilderDeps, onSaved: (planId: string) => void
         h("label", { class: "ex-field-lbl" }, h("span", { text: "Resistance mode" }), modeSel),
         h("label", { class: "ex-field-lbl" }, h("span", { text: "Count reps from" }), repSel)
       ),
+      h("p", { class: "small muted", style: "margin:0.25rem 0 0;" },
+        "Tip: machine left/right counters are per cable/motor, not body side. Prefer Max unless you verified which motor your cable setup drives."
+      ),
       h("div", { class: "ex-img-row" },
         thumbBox,
         h("div", { class: "ex-img-controls" },

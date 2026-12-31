@@ -162,6 +162,30 @@ test("equipment info & V6 telemetry match hardware vectors", () => {
   assert.equal(d.mode, "standard");
 });
 
+test("right load state P[3] parsed for V6 and loadedAny covers both motors", () => {
+  const base = bytesFromHex("09 04 04 04 06 06 00 00 00 32 00 32 00 32 00 32 00 0d 00 15 16 12 01 89 00 02 00 13 00 00 00 35 00 00");
+  const rightLoaded = base.slice();
+  rightLoaded[2] = 0x02; // left unloaded
+  rightLoaded[3] = 0x04; // right loaded
+  const t1 = parseTelemetry(rightLoaded, 21);
+  assert.equal(t1.rightStateRaw, 0x04);
+  assert.equal(t1.loadedAny, true);
+  assert.equal(telemetryToDict(t1).loaded, true);
+  assert.equal(telemetryToDict(t1).state_raw_r, 0x04);
+
+  const bothUnloaded = base.slice();
+  bothUnloaded[2] = 0x02;
+  bothUnloaded[3] = 0x02;
+  const t2 = parseTelemetry(bothUnloaded, 21);
+  assert.equal(t2.rightStateRaw, 0x02);
+  assert.equal(t2.loadedAny, false);
+
+  // Legacy (<=5) never exposes P[3] as right state:
+  const t3 = parseTelemetry(bothUnloaded, 5);
+  assert.equal(t3.rightStateRaw, null);
+  assert.equal(t3.loadedAny, false);
+});
+
 test("vendor one's-complement signed velocity quirk & mode map", () => {
   assert.equal(llzSigned16Vendor(0x0035), 53);
   assert.equal(llzSigned16Vendor(0x7fff), 32767);

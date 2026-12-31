@@ -20,6 +20,10 @@ export const IMPORT_EXPORT_VERSION = 1;
 export const MAX_IMPORT_PLANS = 200;
 export const IMPORT_CONFLICT_MODES = ["rename", "skip", "overwrite"] as const;
 export type ImportConflictMode = (typeof IMPORT_CONFLICT_MODES)[number];
+/** Handle release must stay continuously unloaded for this long before auto-ending a set: */
+export const RELEASE_DEBOUNCE_S = 1.3;
+/** Unloads with 0 counted reps faster than this are accidental touches/re-grips (no set consumed): */
+export const MIN_SET_DURATION_S = 5.0;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 export const IMAGE_NAME_RE = /^[A-Za-z0-9_.-]{1,80}$/;
@@ -142,6 +146,12 @@ export interface SetResult {
   peak_force_kg_r: number;
   duration_s: number;
   reason: string;
+  start_counter_l: number;
+  start_counter_r: number;
+  end_counter_l: number;
+  end_counter_r: number;
+  unload_held_s: number;
+  ended_wall: number;
 }
 
 export interface HistoryEntry {
@@ -410,6 +420,9 @@ export class WorkoutEngine {
   private lastLoaded = false;
   private startRepsL: number | null = null;
   private startRepsR: number | null = null;
+  private carryBaselineL: number | null = null;
+  private carryBaselineR: number | null = null;
+  private unloadSince: number | null = null;
   private activeStartedMono = 0;
   private targetReached = false;
   private targetHitMono = 0;
@@ -681,6 +694,9 @@ export class WorkoutEngine {
     this.results = [];
     this.startRepsL = null;
     this.startRepsR = null;
+    this.carryBaselineL = null;
+    this.carryBaselineR = null;
+    this.unloadSince = null;
     this.targetReached = false;
     this.targetHitMono = 0;
     this.autoUnloadSent = false;
@@ -714,6 +730,9 @@ export class WorkoutEngine {
     this.targetReached = false;
     this.sessionStartMono = 0;
     this.sessionEndMono = null;
+    this.unloadSince = null;
+    this.carryBaselineL = null;
+    this.carryBaselineR = null;
   }
 
   private async enterActive(now: number): Promise<void> {
@@ -724,8 +743,16 @@ export class WorkoutEngine {
     }
     this.phase = "active";
     this.activeStartedMono = now;
-    this.startRepsL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
-    this.startRepsR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+    // Carry baseline from end of previous set (or session start) so reps pulled during
+    // rest / ready count toward this set instead of being erased:
+    if (this.carryBaselineL !== null && this.carryBaselineR !== null) {
+      this.startRepsL = this.carryBaselineL;
+      this.startRepsR = this.carryBaselineR;
+    } else {
+      this.startRepsL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
+      this.startRepsR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+    }
+    this.unloadSince = null;
     this.targetReached = false;
     this.targetHitMono = 0;
     this.autoUnloadSent = false;
@@ -823,7 +850,17 @@ export class WorkoutEngine {
       peak_force_kg_r: Math.round(this.peakR * 10) / 10,
       duration_s: Math.round(Math.max(0, now - this.activeStartedMono) * 10) / 10,
       reason,
+      start_counter_l: this.startRepsL ?? 0,
+      start_counter_r: this.startRepsR ?? 0,
+      end_counter_l: Math.trunc(Number(this.lastTel.reps_l ?? 0)),
+      end_counter_r: Math.trunc(Number(this.lastTel.reps_r ?? 0)),
+      unload_held_s: this.unloadSince !== null ? Math.round(Math.max(0, now - this.unloadSince) * 100) / 100 : 0,
+      ended_wall: Math.round(this.wall() * 100) / 100,
     });
+    // Next set's baseline starts where this set ended — nothing pulled between sets is lost:
+    this.carryBaselineL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
+    this.carryBaselineR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+    this.unloadSince = null;
     this.weightApplied = false;
     this.targetReached = false;
 
@@ -848,7 +885,6 @@ export class WorkoutEngine {
   onTick(tel: WorkoutTelemetryInput, loaded: boolean): Promise<void> {
     const run = async (): Promise<void> => {
       const now = this.mono();
-      const prevLoaded = this.lastLoaded;
       const cleanTel: WorkoutTelemetryInput = {};
       for (const k of ["reps_l", "reps_r", "force_kg_l", "force_kg_r"] as const) {
         const v = tel?.[k];
@@ -858,6 +894,12 @@ export class WorkoutEngine {
       this.lastLoaded = Boolean(loaded);
 
       if (this.phase === "idle" || this.phase === "completed" || this.paused) return;
+
+      // Capture session baseline on first ready tick of set 1 before any load edge:
+      if (this.phase === "ready" && this.carryBaselineL === null && this.carryBaselineR === null && this.results.length === 0) {
+        this.carryBaselineL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
+        this.carryBaselineR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+      }
 
       if (this.phase === "active") {
         if (typeof cleanTel.force_kg_l === "number") this.peakL = Math.max(this.peakL, cleanTel.force_kg_l);
@@ -879,14 +921,35 @@ export class WorkoutEngine {
           if (this.phase === "active") await this.completeSet("auto_unload");
           return;
         }
-        if (prevLoaded && !this.lastLoaded && now - this.activeStartedMono >= 0.4) {
-          await this.completeSet("released");
+        // Handle release: require continuous unload debounce so brief slack never ends a set,
+        // and never consume sets with 0 reps (<5 s touches):
+        if (this.lastLoaded) {
+          this.unloadSince = null;
+        } else {
+          if (this.unloadSince === null) this.unloadSince = now;
+          if (now - this.unloadSince >= RELEASE_DEBOUNCE_S) {
+            const dur = Math.max(0, now - this.activeStartedMono);
+            if (this.repsDone() === 0 && dur < MIN_SET_DURATION_S) {
+              this.phase = "ready";
+              this.unloadSince = null;
+              this.message = "Released before reps — same set is still ready. Press handle to begin.";
+              this.notify();
+              return;
+            }
+            await this.completeSet("released");
+            return;
+          }
         }
       } else if (this.phase === "ready") {
         if (!this.weightApplied) await this.applyTarget();
         if (this.lastLoaded) await this.enterActive(now);
       } else if (this.phase === "rest") {
         if (!this.weightApplied) await this.applyTarget();
+        if (this.lastLoaded) {
+          // Handle loaded during rest = starting next set early with carry-over baseline:
+          await this.enterActive(now);
+          return;
+        }
         if (now >= this.restDeadline) {
           this.phase = "ready";
           const [nex, ns] = this.currentExSet();
@@ -918,6 +981,7 @@ export class WorkoutEngine {
     } else if (c === "resume") {
       if (this.paused) {
         this.paused = false;
+        this.unloadSince = null;
         if (this.phase === "rest") this.restDeadline = now + this.pauseRestRemaining;
         this.message = "Workout resumed.";
       }
@@ -945,6 +1009,9 @@ export class WorkoutEngine {
       }
     } else if (c === "skip_set") {
       if ((this.phase === "ready" || this.phase === "rest") && !this.paused) {
+        this.carryBaselineL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
+        this.carryBaselineR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+        this.unloadSince = null;
         if (!this.advancePointer()) this.finishSession("completed");
         else {
           this.phase = "ready";
@@ -955,6 +1022,9 @@ export class WorkoutEngine {
       }
     } else if (c === "skip_exercise") {
       if (this.phase === "ready" || this.phase === "active" || this.phase === "rest") {
+        this.carryBaselineL = Math.trunc(Number(this.lastTel.reps_l ?? 0));
+        this.carryBaselineR = Math.trunc(Number(this.lastTel.reps_r ?? 0));
+        this.unloadSince = null;
         if (this.lastLoaded) {
           try {
             await this.cb.unload();

@@ -1,6 +1,6 @@
 {
   "name": "innodigym-web-monorepo",
-  "version": "0.1.0",
+  "version": "0.4.6",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -11,8 +11,8 @@
   "license": "MIT",
   "scripts": {
     "build": "npm run build --workspace=innodigym-web && npm run build --workspace=innodigym-webapp",
-    "test": "npm run build && node --test packages/library/test/*.test.mjs",
-    "test:unit": "node --test packages/library/test/*.test.mjs",
+    "test": "npm run build && node --test packages/library/test/*.test.mjs packages/webapp/test/*.test.mjs",
+    "test:unit": "node --test packages/library/test/*.test.mjs packages/webapp/test/*.test.mjs",
     "typecheck": "npm run build",
     "dev": "npm run build && node scripts/dev-server.mjs",
     "preview": "node scripts/dev-server.mjs",

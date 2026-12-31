@@ -82,7 +82,15 @@ await engine.start(plan.id);
 await engine.onTick({ reps_l: 10, reps_r: 12, force_kg_l: 8.2, force_kg_r: 8.0 }, false);
 ```
 
+Set-boundary behavior (`0.4.6` parity with the Python bridge):
+- Handle release must stay continuously unloaded for **1.3 s** (`RELEASE_DEBOUNCE_S`) before a set auto-ends.
+- A **0-rep unload under 5 s** (`MIN_SET_DURATION_S`) is treated as an accidental touch: it returns to `ready` without logging or advancing the set.
+- Each set's rep baseline **carries over** from the previous set's final counter, and loading during `rest` starts the next set immediately, so reps pulled between sets are never lost.
+- `rep_source: left/right` filters to one **motor/cable** counter only (machine counters are per cable, not body side) — prefer `max` unless you verified which motor your cable setup drives.
+
 Supported actions (`WorkoutAction` union): `"pause"`, `"resume"`, `"skip_rest"`, `"begin_set"`, `"finish_set"` (also works while paused — unloads first), `"skip_set"`, `"skip_exercise"`, `"stop"`, `"dismiss"`.
+
+Each logged set in `results` carries diagnostics (`start_counter_l/r`, `end_counter_l/r`, `unload_held_s`, `ended_wall`) to tell machine counter misses apart from app-side filtering.
 
 ## JSON & ZIP backup helpers
 

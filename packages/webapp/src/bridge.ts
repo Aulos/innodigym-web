@@ -1,7 +1,7 @@
 import {
   type EquipmentInfo,
-  type ImportConflictMode,
   type Telemetry,
+  type ImportConflictMode,
   type TelemetryDict,
   type WorkoutAction,
   type WorkoutConfig,
@@ -29,7 +29,7 @@ import {
 import { ImageStore, newImageName, prepareImageFile } from "./images.js";
 import { lsGet, lsSet } from "./dom.js";
 
-export const WEB_APP_VERSION = "0.1.0";
+export const WEB_APP_VERSION = "0.4.6";
 
 export interface EventItem {
   ts: string;
@@ -79,6 +79,12 @@ export interface ImportResult {
   images_imported: number;
   images_reused: number;
   missing_images: string[];
+}
+
+interface PollTask {
+  promise?: Promise<void>;
+  done: boolean;
+  error: unknown;
 }
 
 interface BridgeSettings {
@@ -131,12 +137,15 @@ export class WebBridge {
   private events: EventItem[] = [];
 
   private loopTimer: ReturnType<typeof setInterval> | null = null;
+  private pollInFlight: PollTask | null = null;
+  private lastTickAt = 0;
   private autoTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private nextRetryAt = 0;
   private lastPollAt = 0;
   private loopBusy = false;
   private pollIntervalMs = 280;
+  private loopTimerMs = 120;
   private listeners = new Set<(s: AppState) => void>();
   private emitQueued = false;
   private closed = false;
@@ -380,7 +389,7 @@ export class WebBridge {
   private startLoop(): void {
     this.stopLoop();
     this.lastPollAt = 0;
-    this.loopTimer = setInterval(() => void this.loopTick(), 120);
+    this.loopTimer = setInterval(() => void this.loopTick(), this.loopTimerMs);
   }
 
   private stopLoop(): void {
@@ -388,32 +397,50 @@ export class WebBridge {
     this.loopTimer = null;
   }
 
+  /** Single-attempt, short-timeout telemetry request; notification handler updates live state anyway. */
   private async pollOnce(): Promise<void> {
     if (!this.client || !this.isConnected) return;
-    const tel: Telemetry = await this.client.pollTelemetry(900, 1);
+    const tel: Telemetry = await this.client.pollTelemetry(600, 0);
     this.telemetry = telemetryToDict(tel);
     this.pollErrors = 0;
   }
 
-  private async loopTick(): Promise<void> {
+  private loopTick(): void {
     if (this.loopBusy || this.closed || !this.client || !this.isConnected) return;
     this.loopBusy = true;
     try {
-      await this.engine.onTick(this.telemetry as WorkoutTelemetryInput, this.client.isLoaded ?? false);
       const now = Date.now();
-      if (now - this.lastPollAt >= this.pollIntervalMs) {
-        this.lastPollAt = now;
-        try {
-          await this.pollOnce();
-          await this.engine.onTick(this.telemetry as WorkoutTelemetryInput, this.client.isLoaded ?? false);
-        } catch {
+      // Workout ticks run on a steady timer regardless of telemetry latency/timeouts:
+      if (now - this.lastTickAt >= this.pollIntervalMs) {
+        this.lastTickAt = now;
+        void this.engine
+          .onTick(this.telemetry as WorkoutTelemetryInput, this.client.isLoaded ?? false)
+          .catch(() => {})
+          .finally(() => this.emitSoon());
+      }
+
+      // Collect finished background telemetry result, then start at most one new request:
+      const prev = this.pollInFlight;
+      if (prev) {
+        if (!prev.done) return;
+        this.pollInFlight = null;
+        if (prev.error) {
           this.pollErrors++;
           if (this.pollErrors % 10 === 1) this.record(`Telemetry poll timeout (${this.pollErrors} recent)`);
         }
       }
+      const task: PollTask = { done: false, error: null };
+      task.promise = this.pollOnce()
+        .catch((e: unknown) => {
+          task.error = e;
+        })
+        .finally(() => {
+          task.done = true;
+          this.emitSoon();
+        });
+      this.pollInFlight = task;
     } finally {
       this.loopBusy = false;
-      this.emitSoon();
     }
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "innodigym-webapp",
-  "version": "0.1.0",
+  "version": "0.4.6",
   "private": true,
   "type": "module",
   "description": "Zero-backend Web Bluetooth static webapp for Innodigym P1 gyms",
@@ -10,6 +10,6 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "innodigym-web": "^0.1.0"
+    "innodigym-web": "^0.4.6"
   }
 }

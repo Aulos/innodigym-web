@@ -103,6 +103,8 @@ export class InnodigymClient {
   lastAck: Uint8Array | null = null;
   volume: number | null = null;
   buttonLoaded: boolean | null = null;
+  private btnHintVal: boolean | null = null;
+  private btnHintTs = 0;
   receivedFrames = 0;
   badFrames = 0;
 
@@ -133,7 +135,7 @@ export class InnodigymClient {
 
   get isLoaded(): boolean | null {
     if (this.buttonLoaded !== null) return this.buttonLoaded;
-    if (this.lastTelemetry) return this.lastTelemetry.leftStateRaw === 0x04;
+    if (this.lastTelemetry) return this.lastTelemetry.loadedAny;
     return null;
   }
 
@@ -238,17 +240,20 @@ export class InnodigymClient {
     } else if (k1 === 0x09 && k2 === 0x04 && P.length >= 34) {
       const pv = this.equipmentInfo ? this.equipmentInfo.protocolVersion : 6;
       const tel = parseTelemetry(P, pv);
-      this.lastTelemetry = tel;
-      this.lastTelemetryMono = monoSec();
-      if (tel.leftStateRaw === 0x02 || tel.leftStateRaw === 0x04) {
-        this.buttonLoaded = tel.leftStateRaw === 0x04;
-      }
+      this._applyTelemetry(tel);
       this.onTelemetry?.(tel, telemetryToDict(tel));
     } else if (k1 === 0x09 && k2 === 0x02) {
       this.lastStatus = P;
     } else if (k1 === 0x0c && k2 === 0x09 && P.length >= 3) {
-      if (P[2] === 0x03) this.buttonLoaded = true;
-      else if (P[2] === 0x02) this.buttonLoaded = false;
+      if (P[2] === 0x03) {
+        this.buttonLoaded = true;
+        this.btnHintVal = true;
+        this.btnHintTs = monoSec();
+      } else if (P[2] === 0x02) {
+        this.buttonLoaded = false;
+        this.btnHintVal = false;
+        this.btnHintTs = monoSec();
+      }
       this.onButtonEvent?.(P);
     } else if (k1 === 0xd0) {
       this.lastAck = P;
@@ -333,13 +338,27 @@ export class InnodigymClient {
     return this.request(cmdStatus(), { respKey: [0x09, 0x02], timeoutMs: 2000, retries: 3 });
   }
 
-  async pollTelemetry(timeoutMs = 1200, retries = 1): Promise<Telemetry> {
-    const payload = await this.request(cmdTelemetry(), { respKey: [0x09, 0x04], timeoutMs, retries });
-    const tel = parseTelemetry(payload, this.equipmentInfo ? this.equipmentInfo.protocolVersion : 6);
+  private _applyTelemetry(tel: Telemetry): void {
     this.lastTelemetry = tel;
     this.lastTelemetryMono = monoSec();
-    if (tel.leftStateRaw === 0x02 || tel.leftStateRaw === 0x04) this.buttonLoaded = tel.leftStateRaw === 0x04;
-    return tel;
+    if (tel.leftStateRaw === 0x02 || tel.leftStateRaw === 0x04) {
+      const nowM = monoSec();
+      const wireLoaded = tel.loadedAny;
+      // Recent handle-button push gets a 1.5s grace window against an already in-flight stale poll:
+      if (this.btnHintVal !== null && nowM - this.btnHintTs < 1.5 && wireLoaded !== this.btnHintVal) {
+        this.buttonLoaded = this.btnHintVal;
+      } else {
+        this.btnHintVal = null;
+        this.buttonLoaded = wireLoaded;
+      }
+    }
+  }
+
+  async pollTelemetry(timeoutMs = 1200, retries = 1): Promise<Telemetry> {
+    const payload = await this.request(cmdTelemetry(), { respKey: [0x09, 0x04], timeoutMs, retries });
+    // State (lastTelemetry, buttonLoaded with button-hint grace) was already applied in _handleUnescaped
+    // when the notification arrived; return the parsed reply for callers awaiting the poll.
+    return parseTelemetry(payload, this.equipmentInfo ? this.equipmentInfo.protocolVersion : 6);
   }
 
   /** Set target weight per cable and mode while UNLOADED (strict guards mirror Python client). */
@@ -408,7 +427,6 @@ export class InnodigymClient {
   async unload(): Promise<Uint8Array> {
     const wire = cmdUnload();
     await this._write(wire);
-    this.buttonLoaded = false;
     return wire;
   }
 

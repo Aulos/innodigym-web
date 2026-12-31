@@ -172,11 +172,14 @@ test("release grace & completion history details", async () => {
   h.advance(1);
   h.state.loaded = false;
   await h.tick({ reps_l: 102 });
-  // 1s elapsed since active start -> auto-completes via release:
+  // Release now requires 1.3s continuous unload (0.4.6 debounce) before auto-completing:
+  assert.equal(e.phase, "active");
+  h.advance(1.4);
+  await h.tick();
   assert.equal(e.phase, "completed");
   assert.equal(e.results.length, 1);
   const snap = e.snapshot();
-  assert.ok(snap.elapsed_s >= 1);
+  assert.ok(snap.elapsed_s >= 2);
   const hist = e.history(5);
   assert.equal(hist.length, 1);
   assert.equal(hist[0].status, "completed");
@@ -196,16 +199,105 @@ test("release grace & completion history details", async () => {
   assert.equal(e.history(5)[0].status, "stopped");
 });
 
-test("short release debounce (<0.4s) does not prematurely finish set", async () => {
+test("release debounce (1.3s continuous unload) ignores brief slack and resets on reload", async () => {
   const h = makeHarness();
   const e = h.engine;
-  await e.start({ name: "Bounce", exercises: [{ name: "Press", weight_kg: 5, reps: 5, sets: 1, rest_s: 10 }] });
+  await e.start(validatePlan(PLAN)); // target 3 reps, rest 30s
+  await h.tick(); // session baseline (reps 100/50)
+  h.state.loaded = true;
+  await h.tick({ reps_l: 100 });
+  assert.equal(e.phase, "active");
+
+  h.advance(3.0);
+  h.state.loaded = false;
+  await h.tick({ reps_l: 102 });
+  h.advance(0.5);
+  await h.tick();
+  assert.equal(e.phase, "active");
+  assert.equal(e.results.length, 0, "0.5s slack must not end the set");
+
   h.state.loaded = true;
   await h.tick();
-  h.advance(0.1);
   h.state.loaded = false;
   await h.tick();
-  assert.equal(e.phase, "active", "contact bounce within 0.4s must stay active");
+  h.advance(1.0);
+  await h.tick();
+  assert.equal(e.phase, "active", "unload timer resets after a reload edge");
+
+  h.advance(0.4);
+  await h.tick();
+  assert.equal(e.phase, "rest");
+  assert.equal(e.results.length, 1);
+  assert.equal(e.results[0].reps_done, 2);
+  assert.equal(e.results[0].start_counter_l, 100);
+  assert.equal(e.results[0].end_counter_l, 102);
+  assert.ok(e.results[0].unload_held_s >= 1.3);
+  assert.equal(typeof e.results[0].ended_wall, "number");
+});
+
+test("short zero-rep touch returns to ready without consuming a set", async () => {
+  const h = makeHarness();
+  const e = h.engine;
+  await e.start(validatePlan(PLAN));
+  const weightsBefore = h.state.weightsSent.length;
+  await h.tick();
+  h.state.loaded = true;
+  await h.tick();
+  h.advance(1.0);
+  h.state.loaded = false;
+  await h.tick();
+  h.advance(1.4);
+  await h.tick();
+  assert.equal(e.phase, "ready");
+  assert.equal(e.results.length, 0);
+  assert.equal(e.setIdx, 0);
+  assert.equal(e.exIdx, 0);
+  assert.equal(h.state.weightsSent.length, weightsBefore);
+
+  // A real set afterwards still advances normally:
+  h.state.loaded = true;
+  await h.tick();
+  h.advance(6.0);
+  h.state.loaded = false;
+  await h.tick({ reps_l: 103 });
+  h.advance(1.4);
+  await h.tick();
+  assert.equal(e.phase, "rest");
+  assert.equal(e.results[0].reps_done, 3);
+});
+
+test("carry-over baseline counts reps pulled during rest and rest+" + "load starts next set early", async () => {
+  const h = makeHarness();
+  const e = h.engine;
+  const plan = { name: "Carry", exercises: [{ name: "Row", mode: "standard", rep_source: "max", weight_kg: 5, reps: 5, sets: 2, rest_s: 30 }] };
+  await e.start(plan);
+  await h.tick({ reps_l: 100, reps_r: 50 });
+  h.state.loaded = true;
+  await h.tick({ reps_l: 100 });
+  h.advance(8.0);
+  h.state.loaded = false;
+  await h.tick({ reps_l: 105, reps_r: 50 });
+  h.advance(1.4);
+  await h.tick();
+  assert.equal(e.phase, "rest");
+  assert.equal(e.results[0].reps_done, 5);
+
+  h.advance(4.0);
+  await h.tick({ reps_l: 106 });
+  assert.equal(e.phase, "rest");
+  h.state.loaded = true;
+  await h.tick({ reps_l: 108 });
+  assert.equal(e.phase, "active");
+  assert.equal(e.snapshot().reps_done, 3);
+
+  h.advance(8.0);
+  h.state.loaded = false;
+  await h.tick({ reps_l: 110 });
+  h.advance(1.4);
+  await h.tick();
+  assert.equal(e.phase, "completed");
+  assert.equal(e.results.length, 2);
+  assert.equal(e.results.reduce((n, r) => n + r.reps_done, 0), 10);
 });
 
 test("plan & history persistence and import/export conflict modes", async () => {

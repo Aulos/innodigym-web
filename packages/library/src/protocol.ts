@@ -335,6 +335,8 @@ export interface Telemetry {
   rawPayload: Uint8Array;
   protocolVersion: number;
   leftStateRaw: number;
+  rightStateRaw: number | null;
+  loadedAny: boolean;
   modeByteLeft: number;
   modeByteSecondary: number;
   mode: number;
@@ -375,6 +377,8 @@ export function parseTelemetry(frameOrPayload: Uint8Array, protocolVersion?: num
     rawPayload: Uint8Array.from(P),
     protocolVersion: ver,
     leftStateRaw: P[2],
+    rightStateRaw: null,
+    loadedAny: false,
     modeByteLeft: 0,
     modeByteSecondary: 0,
     mode: MODE_STANDARD,
@@ -401,6 +405,11 @@ export function parseTelemetry(frameOrPayload: Uint8Array, protocolVersion?: num
     wireVelRawU16: be16(P, 30),
     loadedLeft: P[2] === 0x04,
   };
+
+  if (ver > 5 && P.length > 3 && (P[3] === 0x02 || P[3] === 0x04)) {
+    t.rightStateRaw = P[3];
+  }
+  t.loadedAny = t.leftStateRaw === 0x04 || t.rightStateRaw === 0x04;
 
   if (ver > 5) {
     t.modeByteLeft = P[4];
@@ -438,6 +447,7 @@ export function parseTelemetry(frameOrPayload: Uint8Array, protocolVersion?: num
 export interface TelemetryDict {
   loaded: boolean;
   state_raw: number;
+  state_raw_r: number | null;
   mode: string;
   mode_byte: number;
   set_kg_l: number;
@@ -465,8 +475,9 @@ export function telemetryToDict(tel: Telemetry | null | undefined): Partial<Tele
 export function telemetryToDict(tel: Telemetry | null | undefined): Partial<TelemetryDict> {
   if (!tel) return {};
   return {
-    loaded: tel.loadedLeft,
+    loaded: tel.loadedAny,
     state_raw: tel.leftStateRaw,
+    state_raw_r: tel.rightStateRaw,
     mode: tel.modeName,
     mode_byte: tel.modeByteLeft,
     set_kg_l: round2(tel.wireSetKgL),
