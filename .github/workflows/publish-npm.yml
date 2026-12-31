@@ -40,7 +40,7 @@ jobs:
           fi
       - name: Publish via OIDC Trusted Publishing (no token)
         if: env.SKIP != 'true' && vars.NPM_PUBLISH_USE_TOKEN != 'true'
-        run: npm publish packages/library --access public --provenance
+        run: npm publish --workspace=innodigym-web --access public --provenance
       - name: Publish via NPM_TOKEN (only if explicitly enabled via repo variable)
         if: env.SKIP != 'true' && vars.NPM_PUBLISH_USE_TOKEN == 'true'
         env:
@@ -48,5 +48,5 @@ jobs:
         run: |
           npmrc="$RUNNER_TEMP/npm-publish-token.rc"
           printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$npmrc"
-          npm publish packages/library --access public --userconfig "$npmrc"
+          npm publish --workspace=innodigym-web --access public --userconfig "$npmrc"
           rm -f "$npmrc"
