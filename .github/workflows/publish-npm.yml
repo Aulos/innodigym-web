@@ -10,35 +10,43 @@ permissions:
 
 jobs:
   publish:
+    # Use GitHub-hosted runner (npm Trusted Publishing does not support self-hosted runners).
+    # No `environment:` block — keep npm Trusted Publisher "Environment name" field blank to match.
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # OIDC Trusted Publishing when NPM_TOKEN is not set
+      id-token: write # Required for npm Trusted Publishing (OIDC)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-          cache: npm
-      - name: Use latest npm (for provenance / Trusted Publishing)
+          node-version: "24.x" # >= 24.15 for npm 12
+          package-manager-cache: false # no cache on release builds
+      - name: Use latest npm (>= 11.5.1 required for Trusted Publishing)
         run: npm install -g npm@latest
       - name: Install and test
         run: |
           npm ci --no-audit --no-fund
           npm run build
           node --test packages/library/test/*.test.mjs
-      - name: Publish to npm (token auth if NPM_TOKEN secret set, else Trusted Publishing)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Skip if version already on npm
         run: |
           VERSION=$(node -p "require('./packages/library/package.json').version")
           if npm view "innodigym-web@$VERSION" version >/dev/null 2>&1; then
-            echo "innodigym-web@$VERSION is already on npm — skipping publish."
-            exit 0
-          fi
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            npm publish packages/library --access public
+            echo "SKIP=true" >> "$GITHUB_ENV"
+            echo "innodigym-web@$VERSION is already on npm — nothing to publish."
           else
-            npm publish packages/library --access public --provenance
+            echo "SKIP=false" >> "$GITHUB_ENV"
           fi
+      - name: Publish via OIDC Trusted Publishing (no token)
+        if: env.SKIP != 'true' && vars.NPM_PUBLISH_USE_TOKEN != 'true'
+        run: npm publish packages/library --access public --provenance
+      - name: Publish via NPM_TOKEN (only if explicitly enabled via repo variable)
+        if: env.SKIP != 'true' && vars.NPM_PUBLISH_USE_TOKEN == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npmrc="$RUNNER_TEMP/npm-publish-token.rc"
+          printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$npmrc"
+          npm publish packages/library --access public --userconfig "$npmrc"
+          rm -f "$npmrc"

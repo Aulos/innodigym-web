@@ -91,7 +91,16 @@ From the repo root (requires npm login with publish rights for `innodigym-web`):
 npm publish --workspace=innodigym-web --access public
 ```
 
-Or use the included GitHub Actions workflow **Publish library to npm** (`.github/workflows/publish-npm.yml`), which supports either an `NPM_TOKEN` repository secret or npm **Trusted Publishing (OIDC)**.
+Or publish automatically via GitHub Actions (**npm Trusted Publishing (OIDC)**, no stored npm token):
+
+1. **Publish the first version manually once** (`npm publish` above — npm only allows attaching Trusted Publishers to packages that already exist on npm).
+2. On npmjs.com open `innodigym-web` → **Settings → Trusted Publisher** → **GitHub Actions** and enter:
+   - Organization or user: `Aulos`
+   - Repository: `innodigym-web`
+   - Workflow filename: `publish-npm.yml` (filename only, not path)
+   - Environment name: *leave blank*
+   - **Allowed actions:** tick **`npm publish`** (new configs default to `npm stage publish` only).
+3. Run that workflow via **Release published** (create a GitHub Release after bumping `packages/library/package.json` version) or **workflow_dispatch** within **2 days** of adding the Trusted Publisher so its first OIDC publish validates it before expiry. Afterward you can set **Publishing access → Require two-factor authentication and disallow tokens**.
 
 ## Using the npm library directly
 
