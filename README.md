@@ -1,5 +1,6 @@
 # Innodigym Web — TypeScript Library & Zero-Backend Web App
 
+[![npm version](https://img.shields.io/npm/v/innodigym-web.svg)](https://www.npmjs.com/package/innodigym-web)
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Aulos/innodigym-web)
 
 Control an **Innodigym P1** smart gym (P1 Max / Plus / Lite) **directly from a browser over Web Bluetooth** — no backend server, no cloud account, no Docker container.
