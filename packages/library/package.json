@@ -1,6 +1,6 @@
 {
   "name": "innodigym-web",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser Web Bluetooth TypeScript client, protocol codec, and workout engine for Innodigym P1 smart gyms",
   "keywords": [
     "innodigym",

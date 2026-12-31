@@ -10,6 +10,6 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "innodigym-web": "0.1.0"
+    "innodigym-web": "^0.1.0"
   }
 }
