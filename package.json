@@ -1,0 +1,28 @@
+{
+  "name": "innodigym-web-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/library",
+    "packages/webapp"
+  ],
+  "description": "Innodigym P1 Web Bluetooth TypeScript library (npm: innodigym-web) and zero-backend webapp monorepo",
+  "license": "MIT",
+  "scripts": {
+    "build": "npm run build --workspace=innodigym-web && npm run build --workspace=innodigym-webapp",
+    "test": "npm run build && node --test packages/library/test/*.test.mjs",
+    "test:unit": "node --test packages/library/test/*.test.mjs",
+    "typecheck": "npm run build",
+    "dev": "npm run build && node scripts/dev-server.mjs",
+    "preview": "node scripts/dev-server.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "wrangler": "^4.0.0"
+  }
+}

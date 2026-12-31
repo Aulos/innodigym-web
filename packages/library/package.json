@@ -1,0 +1,72 @@
+{
+  "name": "innodigym-web",
+  "version": "0.1.0",
+  "description": "Browser Web Bluetooth TypeScript client, protocol codec, and workout engine for Innodigym P1 smart gyms",
+  "keywords": [
+    "innodigym",
+    "p1",
+    "web-bluetooth",
+    "bluetooth",
+    "ble",
+    "fitness",
+    "workout",
+    "typescript"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js",
+      "default": "./dist/protocol.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
+    },
+    "./webbluetooth": {
+      "types": "./dist/webbluetooth.d.ts",
+      "import": "./dist/webbluetooth.js",
+      "default": "./dist/webbluetooth.js"
+    },
+    "./workout": {
+      "types": "./dist/workout.d.ts",
+      "import": "./dist/workout.js",
+      "default": "./dist/workout.js"
+    },
+    "./zip": {
+      "types": "./dist/zip.d.ts",
+      "import": "./dist/zip.js",
+      "default": "./dist/zip.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aulos/innodigym-web.git",
+    "directory": "packages/library"
+  },
+  "homepage": "https://github.com/Aulos/innodigym-web",
+  "bugs": "https://github.com/Aulos/innodigym-web/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Innodigym Web — P1 Live Control",
+  "short_name": "Innodigym",
+  "description": "Zero-backend Web Bluetooth workout control for Innodigym P1 smart gyms.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

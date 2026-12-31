@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Innodigym Web — P1 Live Control</title>
+  <meta name="theme-color" content="#0b1220">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+    { "imports": { "innodigym-web": "./lib/index.js" } }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to controls</a>
+
+  <div id="hud" role="region" aria-label="Live machine status and emergency unload">
+    <div class="hud-inner">
+      <span id="hud-link" class="hud-chip ok" title="Machine telemetry freshness">● Live</span>
+      <span id="hud-load" class="hud-chip" title="Machine motor load state">○ —</span>
+      <span id="hud-kg" class="hud-chip num" title="Target weight per cable">— kg</span>
+      <span class="hud-spacer"></span>
+      <button type="button" id="gym-view-btn" class="hud-btn" aria-pressed="false" title="Toggle distraction-free Gym view (large artwork, workout controls, no setup panels)">Gym view</button>
+      <button type="button" id="hud-unload" class="unload-btn hud-btn" disabled title="Immediately cut motor resistance (no confirmation)">■ Unload</button>
+    </div>
+    <div id="stale-bar" role="alert" hidden>⚠ Machine telemetry is delayed — displayed values may be stale.</div>
+  </div>
+
+  <!-- Single polite announcer for discrete action results/errors only (never live telemetry). -->
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <header>
+    <div class="header-row">
+      <div>
+        <h1>Innodigym Live Control</h1>
+        <p class="sub" id="device-subtitle">P1 series · BLE via BlueZ · weights are per cable</p>
+      </div>
+      <span id="conn-badge" class="badge">● Disconnected</span>
+    </div>
+  </header>
+
+  <main id="main">
+    <div id="banner" role="status" hidden>
+      <span id="banner-text"></span>
+      <button type="button" id="banner-close" aria-label="Dismiss message">✕</button>
+    </div>
+
+    <details id="sec-conn" class="panel-card" open>
+      <summary>
+        <span class="conn-title" id="conn-h">Connection</span>
+        <span id="conn-summary-status" class="badge">○ Disconnected</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="conn-summary-sub">Checking machine status…</span>
+      </summary>
+      <div class="conn-body">
+        <div id="conn-callout" class="callout info" hidden></div>
+        <div class="btn-row" style="margin-block-start:0.25rem;">
+          <button type="button" id="reconnect-now-btn" class="primary big" hidden>Connect now</button>
+          <button type="button" id="pair-btn" class="primary big">Choose machine…</button>
+          <button type="button" id="disconnect-btn" class="unload-btn" disabled>Disconnect</button>
+        </div>
+        <p id="disconnect-note" class="conn-note" hidden>Disconnecting unloads resistance and <strong>pauses auto-reconnect</strong> until the next Connect. Reconnecting re-enables auto-reconnect.</p>
+        <p class="conn-note">Uses <strong>this device's own Bluetooth radio</strong> directly (stay within BLE range of the machine). Only one Bluetooth client can connect at a time — pause auto-connect on your Home Assistant bridge before pairing here.</p>
+        <div style="margin-block-start:0.7rem;">
+          <label class="auto-conn-label small" for="auto-conn-chk">
+            <input type="checkbox" id="auto-conn-chk">
+            <span>Auto-connect &amp; auto-reconnect to saved machine (every <span id="auto-conn-iv">10 min</span> while tab stays open)</span>
+          </label>
+          <p class="small muted" id="auto-conn-info" style="margin:0.25rem 0 0;"></p>
+        </div>
+        <p class="small muted num" id="device-meta" style="margin-block:0.75rem 0;">Not connected.</p>
+      </div>
+    </details>
+
+    <details id="sec-wo" class="panel-card" open>
+      <summary>
+        <span class="conn-title" id="wo-h">Workouts</span>
+        <span id="wo-summary-badge" class="badge">Idle</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="wo-summary-sub">Pick a plan and press Start</span>
+      </summary>
+      <div class="conn-body">
+      <details class="wo-help-details wo-intro">
+        <summary>How guided sets, safety &amp; audio cues work</summary>
+        <p class="small muted">Guided sets: engine sets target weight between sets (only while unloaded), detects handle load/release, counts reps from machine counter deltas, and tracks rest timers. Starting resistance is via handle button or explicit Load — never automatic. Audio cues play through this device's speaker (browser sound, not the machine buzzer) — unmute the device and tap once after reloading.</p>
+      </details>
+
+      <div id="wo-setup">
+        <div class="field" style="margin-block:0.35rem 0.5rem;">
+          <label for="wo-select">Workout plan</label>
+          <select id="wo-select"></select>
+        </div>
+
+        <div class="btn-row wo-start-row" style="margin-block-start:0.35rem;">
+          <button type="button" id="wo-start-btn" class="primary big" style="flex:1 1 200px;">▶ Start workout</button>
+          <button type="button" id="wo-new-btn">New plan</button>
+          <button type="button" id="wo-edit-btn">Edit plan</button>
+          <button type="button" id="wo-del-btn" class="danger">Delete</button>
+        </div>
+
+        <fieldset style="margin-block:0.65rem 0.6rem;">
+          <legend>Workout automation options</legend>
+          <div class="radio-grid">
+            <label class="inline"><input type="checkbox" id="wo-auto-weight" checked> <span>Auto-set target weight while unloaded</span></label>
+            <label class="inline"><input type="checkbox" id="wo-auto-unload"> <span>Auto-unload on target reps (opt-in)</span></label>
+          </div>
+        </fieldset>
+
+        <div id="wo-preview" class="small" style="background:var(--panel-2);padding:0.6rem 0.8rem;border-radius:8px;border:1px solid var(--border);"></div>
+        <details class="io-details">
+          <summary>Import / Export plans (backup &amp; share)</summary>
+          <div class="btn-row">
+            <button type="button" id="wo-export-one" title="Download a .zip archive containing this plan and all its image/animation files">Export selected (.zip)</button>
+            <button type="button" id="wo-export-all" title="Download a .zip archive containing all saved plans and their image/animation files">Export all (.zip)</button>
+            <button type="button" id="wo-export-json" title="Download plans only as plain JSON (without image files)">Export JSON</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:flex-end;margin-block-start:0.6rem;">
+            <div>
+              <label for="wo-import-mode" class="small">If an imported plan ID already exists</label>
+              <select id="wo-import-mode" style="min-width:13rem;width:auto;" title="What to do when an imported plan ID already exists (built-in starter IDs are never overwritten)">
+                <option value="rename">Rename duplicates</option>
+                <option value="skip">Skip duplicates</option>
+                <option value="overwrite">Overwrite same ID</option>
+              </select>
+            </div>
+            <button type="button" id="wo-import-btn" title="Import a .zip workout archive (restores images/animations too) or a .json plan file">Import ZIP / JSON…</button>
+            <input type="file" id="wo-import-file" accept=".zip,.json,application/zip,application/json" hidden>
+          </div>
+        </details>
+
+        <div id="wo-builder" class="wo-builder-panel" hidden>
+          <form id="wo-builder-form" aria-label="Edit workout plan">
+            <div class="field">
+              <label for="wo-plan-name">Plan name</label>
+              <input type="text" id="wo-plan-name" required maxlength="80" value="My workout">
+            </div>
+            <div class="btn-row" style="margin-block-start:0;">
+              <button type="button" id="wo-add-ex">+ Add exercise</button>
+              <button type="button" id="wo-add-lr-pair" title="Adds a Left exercise and a mirrored Right twin (rep_source left/right, mirrored artwork)">+ Add L/R pair</button>
+            </div>
+            <p class="hint">Each card is one exercise with its own sets — cards never merge or split automatically on save. Use <strong>+ Mirrored twin</strong> on a card to create its opposite-side version (swaps L/R naming, flips rep source left↔right and mirrors artwork). Choose artwork from the dropdown or upload PNG/JPG/GIF/WebP (max 4 MB) or animated SVG (max 2 MB, scripts stripped).</p>
+            <div id="wo-ex-cards"></div>
+            <div class="wo-builder-footer">
+              <span id="wo-builder-summary" class="small muted num"></span>
+              <div class="btn-row">
+                <button type="submit" id="wo-save-plan-btn" class="primary big">Save plan</button>
+                <button type="button" id="wo-cancel-edit">Cancel</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div id="wo-active" hidden>
+        <div class="badge-row" style="margin-block-end:0.4rem;">
+          <span id="wo-phase-badge" class="badge">READY</span>
+          <span id="wo-paused-badge" class="badge warn" hidden>PAUSED</span>
+          <span id="wo-progress-pill" class="small muted num"></span>
+        </div>
+        <p id="wo-ex-line" style="font-size:1.2rem;font-weight:700;margin-block:0.15rem;"></p>
+        <p id="wo-msg" class="small muted" style="margin-block:0.15rem;"></p>
+
+        <div class="wo-stage">
+          <div id="wo-ref-card" class="wo-ref-card" hidden>
+            <img id="wo-ref-img" class="wo-ref-img" alt="Exercise reference illustration">
+            <div id="wo-ref-cap" class="wo-ref-cap"></div>
+          </div>
+          <div class="wo-stats">
+            <p id="wo-target-line" class="wo-target-line num"></p>
+            <dl class="wo-active-metrics" id="wo-active-metrics">
+              <div class="metric">
+                <dt id="wo-reps-label">Reps this set</dt>
+                <dd class="wo-hero" id="wo-reps-big">—</dd>
+                <progress id="wo-rep-bar" max="10" value="0" aria-label="Reps progress"></progress>
+              </div>
+              <div class="metric" id="wo-rest-card">
+                <dt>Rest remaining</dt>
+                <dd class="wo-hero" id="wo-rest-big">—</dd>
+                <progress id="wo-rest-bar" max="60" value="0" aria-label="Rest timer progress"></progress>
+              </div>
+            </dl>
+            <p id="wo-reps-detail" class="small muted num" style="margin-block:0.35rem 0;"></p>
+            <p id="wo-force-line" class="small muted num" style="margin-block:0.2rem 0;"></p>
+          </div>
+        </div>
+
+        <div id="wo-complete-summary" hidden></div>
+
+        <div class="btn-row" id="wo-primary-actions">
+          <button type="button" id="wo-finish-set" class="primary big" hidden>■ Finish set &amp; Unload</button>
+          <button type="button" id="wo-skip-rest" class="primary big" hidden>Skip rest</button>
+          <button type="button" id="wo-begin-set" class="primary big" hidden title="Starts counting reps immediately without sending a load command">Begin set now</button>
+          <button type="button" id="wo-load-now" class="danger" title="Protocol 05 04 — apply motor resistance now" hidden>Load now</button>
+        </div>
+        <div class="btn-row" style="margin-block-start:0.5rem;">
+          <button type="button" id="wo-pause" hidden>Pause</button>
+          <button type="button" id="wo-skip-set" hidden title="Advance past this set without logging it (ready/rest phases)">Skip set</button>
+          <button type="button" id="wo-skip-ex" hidden>Skip exercise</button>
+          <button type="button" id="wo-stop" class="danger" hidden>Stop workout</button>
+          <button type="button" id="wo-dismiss" class="primary" hidden>Close summary</button>
+        </div>
+
+        <details id="wo-results-details">
+          <summary>Sets logged this session (<span id="wo-logged-count">0</span>)</summary>
+          <div class="wo-table-wrap">
+            <table>
+              <thead><tr><th scope="col">Exercise</th><th scope="col">kg</th><th scope="col">Reps</th><th scope="col">Peak L/R kg</th><th scope="col">Met</th></tr></thead>
+              <tbody id="wo-results-body"><tr><td colspan="5">No completed sets yet.</td></tr></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+
+      <details class="wo-history-details" style="margin-block-start:0.9rem;">
+        <summary>Recent workout sessions</summary>
+        <ul id="wo-history" class="event-log" style="list-style:disc;padding-inline-start:1.2rem;"></ul>
+      </details>
+      </div>
+    </details>
+
+    <details id="sec-w" class="panel-card">
+      <summary>
+        <span class="conn-title" id="w-h">Resistance &amp; Mode</span>
+        <span id="w-summary-badge" class="badge num">— kg</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="w-summary-sub">Weight &amp; resistance mode</span>
+      </summary>
+      <div class="conn-body">
+      <div class="callout">
+        <strong>How loading works:</strong> set weight &amp; mode below while <strong>unloaded</strong>, then press the
+        <strong>physical handle button</strong> on the machine to engage resistance. Release/press the handle button to stop,
+        or use <strong>Unload</strong> here to cut resistance remotely. Weight changes are refused by the server while loaded.
+      </div>
+
+      <form id="weight-form" action="/api/weight" method="post" aria-labelledby="w-h">
+        <fieldset>
+          <legend>Resistance mode</legend>
+          <div class="radio-grid" id="mode-radios">
+            <span><input type="radio" id="mode-standard" name="mode" value="standard" checked>
+              <label class="inline" for="mode-standard">Standard</label></span>
+            <span><input type="radio" id="mode-eccentric" name="mode" value="eccentric">
+              <label class="inline" for="mode-eccentric">Eccentric</label></span>
+            <span><input type="radio" id="mode-chain" name="mode" value="chain">
+              <label class="inline" for="mode-chain">Chain / Spring</label></span>
+            <span><input type="radio" id="mode-speed" name="mode" value="speed">
+              <label class="inline" for="mode-speed">Speed</label></span>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <label for="weight">Target weight per cable (kg)</label>
+          <input type="number" id="weight" name="weight_kg" inputmode="decimal" min="3" max="45" step="0.5" value="5"
+                 required aria-describedby="weight-hint weight-lock-reason">
+          <div class="stepper-row" role="group" aria-label="Adjust target weight">
+            <button type="button" data-wstep="-1" aria-label="Decrease by 1 kg">−1</button>
+            <button type="button" data-wstep="-0.5" aria-label="Decrease by 0.5 kg">−0.5</button>
+            <button type="button" data-wstep="0.5" aria-label="Increase by 0.5 kg">+0.5</button>
+            <button type="button" data-wstep="1" aria-label="Increase by 1 kg">+1</button>
+          </div>
+          <input type="range" id="weight-slider" min="3" max="45" step="0.5" value="5"
+                 aria-label="Target weight slider in kilograms per cable" aria-describedby="weight-hint">
+          <p id="weight-lock-reason" class="hint" role="status" hidden></p>
+          <p id="weight-hint" class="hint">Allowed range will appear once connected (machine-reported limits, per cable). Combined weight ≈ 2× per-cable.</p>
+        </div>
+
+        <div class="btn-row">
+          <button type="submit" id="weight-btn" class="primary" disabled>Set Weight &amp; Mode</button>
+        </div>
+      </form>
+
+      <div class="btn-row" style="margin-block-start:1rem;">
+        <button type="button" id="unload-btn" class="unload-btn big" disabled style="flex:1;" title="Protocol 05 02 — cuts motor resistance immediately">■ Unload — Stop Resistance</button>
+      </div>
+
+      <label class="auto-conn-label small" style="margin-block-start:0.85rem;" for="allow-load-chk">
+          <input type="checkbox" id="allow-load-chk">
+          <span>Enable remote Load button in this browser (applies motor tension ON)</span>
+        </label>
+
+        <div id="load-section" hidden style="margin-block-start:1.25rem;">
+        <form id="load-form" action="/api/load" method="post" aria-labelledby="load-sub-h">
+          <fieldset style="border-color:var(--danger-bg);">
+            <legend id="load-sub-h">Remote Load — Motor Tension ON</legend>
+            <p class="load-callout callout" style="margin-block-end:0.6rem;">
+              Turns motor tension ON remotely (<strong>hardware-verified on P1 Plus</strong>).
+              Stand clear of cables and handles, or hold the handle securely before enabling.
+            </p>
+            <label class="inline" style="align-items:flex-start;font-weight:600;">
+              <input type="checkbox" id="confirm-load" name="confirm" required style="margin-block-start:0.2rem;">
+              <span>I am clear of the handles and cables and confirm applying motor resistance.</span>
+            </label>
+            <div class="btn-row">
+              <button type="submit" id="load-btn" class="danger" title="Protocol 05 04 — turns motor resistance ON remotely">Load Resistance</button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
+      </div>
+    </details>
+
+    <details id="sec-vol" class="panel-card">
+      <summary>
+        <span class="conn-title" id="vol-h">Buzzer Volume</span>
+        <span id="vol-summary-badge" class="badge num">Vol —</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="vol-summary-sub">Machine buzzer level — tap to adjust</span>
+      </summary>
+      <div class="conn-body">
+        <form id="volume-form" action="/api/volume" method="post" aria-labelledby="vol-h">
+          <div class="field">
+            <label for="volume">Volume level (0 = mute, 10 = max) — <output id="volume-out" for="volume">0</output></label>
+            <input type="range" id="volume" name="volume" min="0" max="10" step="1" value="0">
+            <p class="hint">Machine currently reports volume: <strong id="vol-current" class="num">—</strong></p>
+          </div>
+          <div class="btn-row">
+            <button type="submit" id="volume-btn" disabled>Set Volume</button>
+            <button type="button" id="volume-mute" disabled>Mute (0)</button>
+          </div>
+        </form>
+      </div>
+    </details>
+
+    <details id="sec-log" class="panel-card">
+      <summary>
+        <span class="conn-title" id="log-h">Event Log</span>
+        <span id="log-summary-badge" class="badge num">0</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="log-summary-sub">No events yet</span>
+      </summary>
+      <div class="conn-body">
+        <p class="small muted" id="status-line">Idle.</p>
+        <ol id="event-log" class="event-log" aria-label="Recent device events"></ol>
+      </div>
+    </details>
+
+    <details id="sec-tel" class="panel-card">
+      <summary>
+        <span class="conn-title" id="tel-h">Live Telemetry</span>
+        <span id="tel-summary-badge" class="badge">○ —</span>
+        <span class="conn-chevron" aria-hidden="true">▾</span>
+        <span class="conn-summary-sub" id="tel-summary-sub">Force, set weight and 30s chart</span>
+      </summary>
+      <div class="conn-body">
+      <div class="badge-row">
+        <span id="load-badge" class="badge">○ Unknown load state</span>
+        <span id="mode-badge" class="badge">Mode: —</span>
+        <span id="freshness" class="small muted num">No telemetry yet</span>
+      </div>
+
+      <dl class="metrics">
+        <div class="metric">
+          <dt>Force Left</dt>
+          <dd><span id="m-force-l">—</span> <span class="unit">kg</span></dd>
+          <progress id="bar-force-l" max="45" value="0" aria-label="Left cable force"></progress>
+        </div>
+        <div class="metric">
+          <dt>Force Right</dt>
+          <dd><span id="m-force-r">—</span> <span class="unit">kg</span></dd>
+          <progress id="bar-force-r" max="45" value="0" aria-label="Right cable force"></progress>
+        </div>
+        <div class="metric">
+          <dt>Set Weight L / R</dt>
+          <dd><span id="m-set">—</span> <span class="unit">kg</span></dd>
+        </div>
+        <div class="metric">
+          <dt>Reps L / R</dt>
+          <dd><span id="m-reps">—</span></dd>
+        </div>
+        <div class="metric">
+          <dt>Position L / R</dt>
+          <dd><span id="m-pos">—</span></dd>
+        </div>
+        <div class="metric">
+          <dt>Velocity</dt>
+          <dd><span id="m-vel">—</span></dd>
+        </div>
+      </dl>
+
+      <figure>
+        <canvas id="chart" role="img"
+                aria-describedby="chart-summary"
+                aria-label="Live force chart: left and right cable force in kilograms over the last 30 seconds"></canvas>
+        <figcaption>
+          Last 30 seconds &nbsp;
+          <span class="swatch" style="color:#60a5fa"></span>Left force (solid) &nbsp;
+          <span class="swatch" style="color:#fbbf24"></span>Right force (solid) &nbsp;
+          <span class="swatch dashed" style="color:#93c5fd"></span>Target weight (dashed).
+          Peak values are listed below and recent samples are available in the table.
+        </figcaption>
+        <p id="chart-summary" class="small muted">No samples recorded yet.</p>
+        <details id="samples-details">
+          <summary>Recent telemetry samples table</summary>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th scope="col">Time</th><th scope="col">L force (kg)</th><th scope="col">R force (kg)</th><th scope="col">Target (kg)</th><th scope="col">Mode</th></tr>
+              </thead>
+              <tbody id="samples-tbody"><tr><td colspan="5">No samples yet.</td></tr></tbody>
+            </table>
+          </div>
+        </details>
+      </figure>
+      </div>
+    </details>
+  </main>
+
+  <footer>
+    <p class="small muted">Runs 100% locally in your browser over Web Bluetooth — no backend server or cloud account. Workout plans and uploaded images stay in this browser's storage for this site origin (export .zip backups to move them to another device). Bluetooth works over HTTPS (or localhost) in Chrome/Edge.</p>
+  </footer>
+  <script type="module" src="./app/app.js"></script>
+</body>
+</html>

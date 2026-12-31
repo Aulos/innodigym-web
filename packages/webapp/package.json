@@ -1,0 +1,15 @@
+{
+  "name": "innodigym-webapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-backend Web Bluetooth static webapp for Innodigym P1 gyms",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "innodigym-web": "0.1.0"
+  }
+}
